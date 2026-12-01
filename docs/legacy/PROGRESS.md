@@ -18,7 +18,7 @@ Baseline: `12dcea7e6e15160fcad708587c20f32b68eda42e` on `feature/android-kitkat-
 
 ## Integration state
 
-Contributor changes are applied in the lead checkout. The final lead-only build-script change makes the renderer mandatory, which was present in the tested worktree. Git metadata is mounted read-only in the lead session, including after escalation, so the integrated checkout has local modifications and new files. Individual contributor commits remain on their worktree branches.
+All contributor changes are committed on `feature/android-kitkat-support`. The final build-script change makes the renderer mandatory. The renderer was present in the tested worktree, but the build has not been rerun since that change. Package hosts now resolve from the lead session. Toolchain provisioning and `npm ci` are waiting for approval.
 
 ## Resume
 
