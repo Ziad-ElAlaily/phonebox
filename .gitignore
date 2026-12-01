@@ -56,3 +56,8 @@ tools/ui-tests/test-results/
 
 *.log
 *.txt
+# Generated Chromium 30 panel
+/android/app/src/legacy/assets/www/
+/tools/legacy-build/node_modules/
+/tools/legacy-build/.npm-cache/
+/tools/legacy-build/.toolchain/

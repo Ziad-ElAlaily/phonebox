@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="legacy_app_name" translatable="false">PhoneBox Legacy</string>
+    <!-- Theme.Material starts at API 21; Holo is the full-screen dark theme Android 4.4 has. Android 9+ still takes
+         values-v28 from the main source set (cut-out mode). -->
+    <style name="Theme.DeskPanel" parent="android:Theme.Holo.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

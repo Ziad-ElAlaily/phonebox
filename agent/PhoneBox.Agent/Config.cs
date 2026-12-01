@@ -371,6 +371,9 @@ public sealed class LanConfig
     public string? Token { get; set; }
     /// <summary>Separate key for the webhook API from other machines (push/notify/goto/refresh only). May appear in URLs.</summary>
     public string? WebhookToken { get; set; }
+    /// <summary>Also offer the two TLS 1.2 cipher suites an Android 4.4 tablet (PhoneBox Legacy) can use, after every
+    /// modern one, on the Wi-Fi port. Matters on Linux only (see LanTls). Off by default; requires an agent restart.</summary>
+    public bool LegacyTls { get; set; }
 }
 
 public sealed class UpdateConfig

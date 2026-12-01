@@ -60,7 +60,7 @@ page lists what reviews keep asking for; following it gets a pull request merged
   that, `index.html` shows an update notice from a plain script that runs even when the panel's modules don't. The
   last WebView for Android 6 is 106, so widgets scale fully on Android 6; for Android 5 it is 95, so widgets there don't
   scale as well. Newer syntax can't be filled in (one `||=` stops the whole module from parsing), so `syntax-level.spec.js`
-  checks the panel's code for the newer syntax that has caused this (logical assignment, private methods, class static blocks). Calls above API 21 need a version check (`./gradlew lintRelease` reports them as NewApi). Changing `minSdk` needs `./gradlew lintDebug` to pass and a note on the devices
+  checks the panel's code for the newer syntax that has caused this (logical assignment, private methods, class static blocks). Calls above API 21 need a version check (`./gradlew lintModernRelease` reports them as NewApi). Changing `minSdk` needs `./gradlew lintModernDebug` to pass and a note on the devices
   and WebView versions you tried.
 - **Don't change behaviour users rely on** (removing a choice, renaming a setting, changing a default) without
   migrating existing settings and saying so in the pull request.
@@ -73,7 +73,7 @@ Run what CI runs, and say in the pull request what you ran and what you tried by
 dotnet test agent/PhoneBox.Agent.Tests
 cd tools/ui-tests && npm ci && npx playwright install chromium && npx playwright test
 python tools/check-release.py
-cd android && ./gradlew lintDebug assembleDebug     # when the Android app changes
+cd android && ./gradlew lintModernDebug assembleModernDebug     # when the Android app changes
 ```
 
 - A bug fix comes with a test that fails without the fix, where that's practical.
