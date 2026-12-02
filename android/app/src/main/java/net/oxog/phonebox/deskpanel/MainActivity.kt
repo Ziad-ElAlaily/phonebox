@@ -1,5 +1,6 @@
 package net.oxog.phonebox.deskpanel
 import android.annotation.SuppressLint
+import androidx.annotation.ChecksSdkIntAtLeast
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
@@ -39,15 +40,9 @@ import android.widget.TextView
 import android.widget.Toast
 import android.webkit.JavascriptInterface
 import android.webkit.ConsoleMessage
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebChromeClient
-import android.webkit.WebViewClient
-import androidx.webkit.WebViewAssetLoader
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -55,11 +50,9 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.Locale
 
 /**
- * Full-screen desk panel. The UI is plain HTML/JS bundled in assets/www.
- * The UI calls "/agent/..." URLs; they are intercepted here and forwarded to the PhoneBox agent on the PC,
- * over USB (adb reverse) or, once paired, over Wi-Fi / Tailscale (see AgentLink). The WebView itself therefore
- * never makes local-network requests for the panel (no CORS, mixed-content or local-network-access issues); only a web
- * page that a Custom HTML widget shows by address loads from the network, in its own frame and origin.
+ * Full-screen desk panel. The UI is plain HTML/JS bundled in assets/www; its agent calls go to the PhoneBox agent on the
+ * PC over USB (adb reverse) or, once paired, over Wi-Fi / Tailscale (see AgentLink). How the files and the calls reach
+ * the page differs between the editions: see PanelWeb in src/modern and src/legacy.
  */
 class MainActivity : Activity(), SensorEventListener {
 
@@ -74,7 +67,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun pairingContext(): Context {
         val tag = panelPreferences.getString("language", null) ?: return this
         return createConfigurationContext(Configuration(resources.configuration).apply {
-            setLocale(Locale.forLanguageTag(tag))
+            setLocale(LanguageTags.toLocale(tag))
         })
     }
     // Set first in onDestroy: dictation and stream callbacks already queued on the UI thread then skip the destroyed WebView.
@@ -82,23 +75,13 @@ class MainActivity : Activity(), SensorEventListener {
     private val dictation by lazy { Dictation(this) { script -> if (!destroyed) web.evaluateJavascript(script, null) } }
     private lateinit var link: AgentLink
     private lateinit var stream: AgentStream
+    private lateinit var panelWeb: PanelWeb
     @Volatile private var resumed = false
     @Volatile private var volumeKeysFlipPages = true
     private val sensors by lazy { getSystemService(Context.SENSOR_SERVICE) as SensorManager? }
     private var lastLux = -1f
     private var lastLuxAt = 0L
     private var near: Boolean? = null
-
-    private val assetLoader by lazy {
-        WebViewAssetLoader.Builder()
-            // The panel is served over http: a web page shown by address (Custom HTML widget) may be plain http on the
-            // home network, and inside an https panel WebView would block its images as mixed content. The panel never
-            // goes to the network (the asset loader answers), uses no API that needs a secure context, and the agent
-            // calls are still guarded by the key only the panel receives.
-            .setHttpAllowed(true)
-            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
-            .build()
-    }
 
 
     // --------------------------------------------------------------------------- power standby
@@ -456,9 +439,6 @@ class MainActivity : Activity(), SensorEventListener {
             mediaPlaybackRequiresUserGesture = false
             cacheMode = WebSettings.LOAD_NO_CACHE
             textZoom = 100
-            // the panel is http, so a plain http page in a frame is not mixed content; this only matters for an
-            // https page that loads http parts
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         }
         web.isVerticalScrollBarEnabled = false
         web.isHorizontalScrollBarEnabled = false
@@ -470,38 +450,13 @@ class MainActivity : Activity(), SensorEventListener {
                 return true
             }
         }
-        web.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                val url = request.url
-                if (url.host == ASSET_HOST && url.path?.startsWith("/agent/") == true)
-                    return if (fromPanel(request)) proxy(request) else FORBIDDEN()
-                val r = assetLoader.shouldInterceptRequest(url)
-                // the panel is made of ES modules, which need a JavaScript MIME type
-                if (r != null && url.path?.endsWith(".js") == true) r.mimeType = "text/javascript"
-                // A panel page only as the app's own page, never inside a frame: a widget's page (allow-same-origin)
-                // could otherwise open a copy of the panel in a frame of its own, which the asset loader answers
-                // without the network, and that copy would run in the panel's origin.
-                if (r != null && !request.isForMainFrame && r.mimeType in DOCUMENT_TYPES) return FORBIDDEN()
-                // The panel's own host never goes to the network: over plain http someone on the network could answer
-                // it, and such a page would run in the panel's origin (with the bridge key).
-                if (r == null && url.host == ASSET_HOST) return FORBIDDEN()
-                return r
-            }
-
-            // Old WebView without document-start scripts: hand the bridge key to the main frame only (evaluateJavascript
-            // never runs in iframes), and only when it shows the panel. Bridge calls before it arrives get nothing.
-            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) = giveKey(view, url)
-            override fun onPageFinished(view: WebView, url: String?) {
-                if (storageMove != 0) moveStorageStep(view, url) else giveKey(view, url)
-            }
-        }
-        if (documentStartKey)
-            WebViewCompat.addDocumentStartJavaScript(web, panelBootstrap(), setOf(PANEL_ORIGIN))
+        panelWeb = PanelWeb(web, panelHost)
+        panelWeb.install()
         web.addJavascriptInterface(Bridge(), "Android")
         // Lets you debug the panel from the computer via chrome://inspect.
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
 
-        if (panelPreferences.getBoolean(STORAGE_MOVED, false)) loadPanel() else moveStorage()
+        panelWeb.load()
         hideSystemUi()
         if (savedInstanceState == null) standbyNoteAgentWake(intent)   // not again after a configuration change
         handlePairingLink(intent)
@@ -625,40 +580,6 @@ class MainActivity : Activity(), SensorEventListener {
         }.start()
     }
 
-    /**
-     * Only the panel itself may reach the agent. Every frame of the WebView comes through here, including the sandboxed
-     * iframe of a Custom HTML widget, which is meant to talk to the panel through postMessage only. The panel sends
-     * X-PhoneBox-Panel on its requests; a sandboxed frame cannot add it without a CORS preflight, which is refused.
-     * Images (album art, shortcut icons) cannot carry headers, but they are read-only GETs. Process icons are fetched
-     * with the header, since whether one loads tells which programs run on the computer.
-     */
-    private fun fromPanel(req: WebResourceRequest): Boolean =
-        req.requestHeaders.keys.any { it.equals(PANEL_HEADER, ignoreCase = true) } ||
-            (req.method == "GET" && req.url.path in READ_ONLY_IMAGES)
-
-    private fun proxy(req: WebResourceRequest): WebResourceResponse {
-        val path = req.url.encodedPath!!.removePrefix("/agent")
-        val query = req.url.encodedQuery?.let { "?$it" } ?: ""
-        val wait = req.requestHeaders.entries.firstOrNull { it.key.equals(TIMEOUT_HEADER, ignoreCase = true) }?.value
-        val r = link.request(req.method, path + query, AgentLink.panelReadTimeout(wait))
-        if (r.code < 400) markHostAnswer()
-        val ct = r.contentType ?: "application/octet-stream"
-        val mime = ct.substringBefore(';').trim()
-        val charset = if (ct.contains("charset=")) ct.substringAfter("charset=").trim() else null
-        val status = if (r.code in 100..599 && r.code !in 300..399) r.code else 502
-        // The agent's own protection headers go along: a frame can open an image route as a document, and an uploaded
-        // SVG icon would then run its script in the panel's origin without the CSP sandbox. The image routes need no
-        // panel header, so they get a sandbox even if the agent sends none.
-        val headers = NO_STORE.toMutableMap()
-        r.headers.forEach { (name, value) -> if (name.lowercase() in PASSED_HEADERS) headers[name] = value }
-        if (req.url.path in READ_ONLY_IMAGES) {
-            if (headers.keys.none { it.equals("Content-Security-Policy", ignoreCase = true) })
-                headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
-            if (headers.keys.none { it.equals("X-Content-Type-Options", ignoreCase = true) })
-                headers["X-Content-Type-Options"] = "nosniff"
-        }
-        return WebResourceResponse(mime, charset, status, if (status < 400) "OK" else "Error", headers, r.body)
-    }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) hideSystemUi()
@@ -759,7 +680,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
-        ClipboardService.sync(applicationContext) // Phone bridge: starts, stops or reconnects it to match the switch
+        if (PhoneBridge.available()) ClipboardService.sync(applicationContext) // starts, stops or reconnects it to match the switch
         if (!hasWeb) return
         resumed = true
         if (standbyMode != "off") {
@@ -775,10 +696,12 @@ class MainActivity : Activity(), SensorEventListener {
         stream.start()
         // the phone's own music for the Now playing widget: told about every change while the panel is on screen, and
         // handed what is playing now (the page also asks once when it starts)
-        PhoneMediaMonitor.onChange = { json -> pushPhoneMedia(json) }
-        // always, whatever the switch says: turning it off on the Phone bridge screen (this activity paused, so no onChange) published
-        // "null" to nobody, and the panel would keep showing the song. The page ignores a null after a null, so it costs no redraw.
-        pushPhoneMedia(if (BridgePrefs.phoneMediaEnabled(applicationContext)) PhoneMediaMonitor.current() else "null")
+        if (PhoneBridge.available()) {
+            PhoneMediaMonitor.onChange = { json -> pushPhoneMedia(json) }
+            // always, whatever the switch says: turning it off on the Phone bridge screen (this activity paused, so no onChange) published
+            // "null" to nobody, and the panel would keep showing the song. The page ignores a null after a null, so it costs no redraw.
+            pushPhoneMedia(if (BridgePrefs.phoneMediaEnabled(applicationContext)) PhoneMediaMonitor.current() else "null")
+        }
         hideSystemUi()
         sensors?.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { sensors?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         sensors?.getDefaultSensor(Sensor.TYPE_PROXIMITY)?.let { sensors?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
@@ -798,7 +721,7 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onPause() {
         resumed = false
         link.searchesAutomatically = false
-        PhoneMediaMonitor.onChange = null
+        if (PhoneBridge.available()) PhoneMediaMonitor.onChange = null
         dictation.cancel(0) // the microphone is never left open behind another app or a dark screen
         sensors?.unregisterListener(this)
         stream.stop()
@@ -813,7 +736,7 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onDestroy() {
         destroyed = true
         resumed = false
-        PhoneMediaMonitor.onChange = null
+        if (PhoneBridge.available()) PhoneMediaMonitor.onChange = null
         standbyDestroyed = true
         standbyHandler.removeCallbacks(standbyTick)
         standbyPowerReceiver?.let { runCatching { unregisterReceiver(it) } }
@@ -826,6 +749,7 @@ class MainActivity : Activity(), SensorEventListener {
         link.trackpadSocket.close()
         link.close()
         if (hasWeb) {
+            panelWeb.close()
             (web.parent as? ViewGroup)?.removeView(web) // a WebView must be detached before destroy()
             web.destroy()
         }
@@ -859,14 +783,21 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
 
     /**
-     * Key for the bridge: addJavascriptInterface puts window.Android into EVERY frame of the WebView, including the
-     * sandboxed iframe of a Custom HTML widget. Each call therefore carries this key, which only frames of the panel's
-     * own origin receive (a document-start script with an origin rule; the sandboxed iframe has an opaque origin).
-     * Calls without it do nothing (fail closed). A WebView without document-start scripts gets the key through
-     * evaluateJavascript, which only reaches the main frame (see giveKey).
+     * Key for the bridge: addJavascriptInterface puts window.Android into EVERY frame of the WebView. Each call therefore
+     * carries this key, which only the panel's own top frame receives (how, depends on the edition: see PanelWeb).
+     * Calls without it do nothing (fail closed).
      */
     private val bridgeKey = java.util.UUID.randomUUID().toString()
-    private val documentStartKey by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }
+
+    /** What the edition's PanelWeb may use of this activity. */
+    private val panelHost = object : PanelHost {
+        override val agent get() = link
+        override val panelPreferences get() = this@MainActivity.panelPreferences
+        override val isGone get() = destroyed
+        override val bridgeKey get() = this@MainActivity.bridgeKey
+        override fun panelBootstrap() = this@MainActivity.panelBootstrap()
+        override fun onAgentAnswer() = markHostAnswer()
+    }
 
     private fun panelBootstrap(): String {
         val configuration = resources.configuration
@@ -876,68 +807,19 @@ class MainActivity : Activity(), SensorEventListener {
             for (index in 0 until locales.size()) languages.put(locales[index].toLanguageTag())
         } else {
             @Suppress("DEPRECATION")
-            languages.put(configuration.locale.toLanguageTag())
+            languages.put(LanguageTags.of(configuration.locale))
         }
         // only the panel itself, never a frame: a widget's frame keeps the panel's origin with allow-same-origin if its
         // page navigates to the panel's own address, and the origin rule alone would give that frame the key too
         return "if(window.top===window){window.__phoneboxKey='$bridgeKey';window.__phoneboxLanguages=$languages;}"
     }
 
-    private fun loadPanel() = web.loadUrl("$PANEL_ORIGIN/assets/www/index.html")
-
-    // The panel used to be served from https://$ASSET_HOST. Its localStorage (the settings kept for an offline start,
-    // counters, timers, checklists) belongs to that origin, so it is copied over once, before the panel first starts on
-    // http: read on an empty page of the old origin, written on one of the new, keeping anything already there. After a
-    // failed attempt the old entries not yet copied win: what the new origin has for them was written after that failure
-    // (a counter that started over), and the old value must not be lost. Entries already copied are listed under
-    // MOVED_KEYS in the new origin and are never written again, so a change made since is kept.
-    private var storageMove = 0 // 1: reading the old origin, 2: writing to the new one, 0: done
-    private var movedStorage = "null"
-
-    private fun moveStorage() {
-        storageMove = 1
-        web.loadUrl("https://$ASSET_HOST/assets/www/storage-move.html")
-    }
-
-    private fun moveStorageStep(view: WebView, url: String?) {
-        if (storageMove == 1 && url?.startsWith("https://$ASSET_HOST/") == true) {
-            storageMove = 2
-            view.evaluateJavascript("JSON.stringify(Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)])))") { saved ->
-                if (destroyed) return@evaluateJavascript
-                movedStorage = saved ?: "null" // a JSON string literal holding the JSON of the entries, or null
-                view.loadUrl("$PANEL_ORIGIN/assets/www/storage-move.html")
-            }
-        } else if (storageMove == 2 && url?.startsWith("$PANEL_ORIGIN/") == true) {
-            storageMove = 0
-            val overwrite = panelPreferences.getBoolean(STORAGE_MOVE_FAILED, false)
-            val write = "(() => { try { const old = JSON.parse($movedStorage) || {};" +
-                " const done = new Set(JSON.parse(localStorage.getItem('$MOVED_KEYS') || '[]'));" +
-                " for (const [k, v] of Object.entries(old)) {" +
-                "  if (k === '$MOVED_KEYS' || done.has(k)) continue;" +
-                "  if ($overwrite || localStorage.getItem(k) === null) localStorage.setItem(k, v);" +
-                "  done.add(k); localStorage.setItem('$MOVED_KEYS', JSON.stringify([...done])); }" +
-                " localStorage.removeItem('$MOVED_KEYS'); return true; } catch (_) { return false; } })()"
-            view.evaluateJavascript(write) { written ->
-                if (destroyed) return@evaluateJavascript
-                // done only when the old entries were read and all written; otherwise the next start tries again, and
-                // then the old entries overwrite what the new origin got meanwhile
-                if (movedStorage != "null" && written == "true") panelPreferences.edit().putBoolean(STORAGE_MOVED, true).apply()
-                else panelPreferences.edit().putBoolean(STORAGE_MOVE_FAILED, true).apply()
-                loadPanel()
-            }
-        }
-    }
-
-    private fun giveKey(view: WebView, url: String?) {
-        if (!documentStartKey && url?.startsWith("$PANEL_ORIGIN/") == true)
-            view.evaluateJavascript(panelBootstrap(), null)
-    }
-
     inner class Bridge {
         private fun ok(key: String) = key == bridgeKey
 
-        /** The phone's-music calls do nothing while its switch is off, keyed or not. */
-        private fun phoneMediaOn() = BridgePrefs.phoneMediaEnabled(applicationContext)
+        /** The phone's-music calls do nothing while its switch is off, keyed or not, and in an app without the phone bridge. */
+        @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.LOLLIPOP)
+        private fun phoneMediaOn() = PhoneBridge.available() && BridgePrefs.phoneMediaEnabled(applicationContext)
 
         private val validTrackpadTypes = setOf("move", "click", "rightClick", "mousedown", "mouseup", "scroll", "hscroll") +
             // multi-finger gestures: three or four fingers swiping, four or five spreading or pinching (the agent follows the Mac's settings)
@@ -968,7 +850,7 @@ class MainActivity : Activity(), SensorEventListener {
 
         @JavascriptInterface
         fun trackpad(key: String, type: String, dx: Float, dy: Float, delta: Float) {
-            if (!ok(key) || type !in validTrackpadTypes) return
+            if (BuildConfig.FLAVOR == "legacy" || !ok(key) || type !in validTrackpadTypes) return
             val cleanDx = if (dx.isFinite()) dx else 0f
             val cleanDy = if (dy.isFinite()) dy else 0f
             val cleanDelta = if (delta.isFinite()) delta else 0f
@@ -1083,7 +965,7 @@ class MainActivity : Activity(), SensorEventListener {
         /** The panel's overview button: opens the phone's own Phone bridge screen. */
         @JavascriptInterface
         fun openBridge(key: String) {
-            if (!ok(key)) return
+            if (!ok(key) || !PhoneBridge.available()) return
             runOnUiThread { startActivity(Intent(this@MainActivity, BridgeActivity::class.java)) }
         }
 
@@ -1110,7 +992,8 @@ class MainActivity : Activity(), SensorEventListener {
          */
         @JavascriptInterface
         fun setPinned(key: String, on: Boolean) {
-            if (!ok(key)) return
+            // screen pinning came with Android 5.0
+            if (!ok(key) || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return
             runOnUiThread {
                 val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
                 val pinned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
@@ -1152,19 +1035,20 @@ class MainActivity : Activity(), SensorEventListener {
          * switch): they would stay with the old computer, even a forgotten one, until the service restarted.
          */
         private fun bridgeFollowsComputer() {
-            ClipboardService.sync(applicationContext) // restarts the stream with a new link when the clipboard switch is on
+            // restarts the stream with a new link when the clipboard switch is on
+            if (PhoneBridge.available()) ClipboardService.sync(applicationContext)
         }
 
         /** True when the Wake button can work: the active computer's MACs are known and the phone is on a local network. */
         @JavascriptInterface
-        fun canWake(key: String): Boolean = ok(key) && link.canWake()
+        fun canWake(key: String): Boolean = BuildConfig.FLAVOR != "legacy" && ok(key) && link.canWake()
 
         /**
          * Sends a Wake-on-LAN packet to the paired computer [id]. Takes a computer's id and never a MAC address, so a
          * page cannot aim the packet at an arbitrary machine. False when nothing could be sent.
          */
         @JavascriptInterface
-        fun wakePc(key: String, id: String): Boolean = ok(key) && link.wake(id)
+        fun wakePc(key: String, id: String): Boolean = BuildConfig.FLAVOR != "legacy" && ok(key) && link.wake(id)
 
         /** "landscape" (default), "portrait" or "auto" (follow the phone). */
         @JavascriptInterface
@@ -1184,7 +1068,8 @@ class MainActivity : Activity(), SensorEventListener {
         @JavascriptInterface
         fun setHomeScreen(key: String, on: Boolean) {
             if (!ok(key)) return
-            val alias = ComponentName(this@MainActivity, "$packageName.HomeAlias")
+            // The alias is named after the code namespace, not packageName, which flavors suffix (".legacy").
+            val alias = ComponentName(this@MainActivity, "${MainActivity::class.java.`package`!!.name}.HomeAlias")
             val want = if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
             if (packageManager.getComponentEnabledSetting(alias) != want)
                 packageManager.setComponentEnabledSetting(alias, want, PackageManager.DONT_KILL_APP)
@@ -1212,19 +1097,4 @@ class MainActivity : Activity(), SensorEventListener {
         fun cancelListening(key: String, id: Int) { if (ok(key) && id > 0) dictation.cancel(id) }
     }
 
-    companion object {
-        private const val ASSET_HOST = "appassets.androidplatform.net"
-        private const val PANEL_ORIGIN = "http://$ASSET_HOST"
-        private const val STORAGE_MOVED = "storage-moved-to-http"
-        private const val STORAGE_MOVE_FAILED = "storage-move-to-http-failed"
-        private const val MOVED_KEYS = "phonebox-storage-move-done"
-        private val NO_STORE = mapOf("Cache-Control" to "no-store")
-        private const val PANEL_HEADER = "X-PhoneBox-Panel"
-        private const val TIMEOUT_HEADER = "X-PhoneBox-Timeout"
-        private val READ_ONLY_IMAGES = setOf("/agent/api/art", "/agent/api/controls/radio-logo", "/agent/api/apps/icon", "/agent/api/discord/img", "/agent/api/shortcuts/icon",
-            "/agent/api/steam/cover", "/agent/api/wallpaper")
-        private val PASSED_HEADERS = setOf("content-security-policy", "x-content-type-options")
-        private val DOCUMENT_TYPES = setOf("text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml")
-        private fun FORBIDDEN() = WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", NO_STORE, java.io.ByteArrayInputStream(ByteArray(0)))
-    }
 }

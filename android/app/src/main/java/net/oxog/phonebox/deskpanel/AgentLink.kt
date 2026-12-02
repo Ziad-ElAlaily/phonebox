@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.webkit.WebViewCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -299,10 +298,10 @@ class AgentLink(private val context: Context) {
      * True when [host] accepts a TLS connection on [port] with the pinned certificate ([f] rejects any other). The
      * socket is bound to [network] where Android allows it (API 23+), as the Wake button's packets are.
      */
-    private fun answersAs(host: String, port: Int, f: SSLSocketFactory, network: android.net.Network?): Boolean = try {
+    private fun answersAs(host: String, port: Int, f: SSLSocketFactory, network: LanNetwork?): Boolean = try {
         java.net.Socket().use { raw ->
             // inside use: a bind that fails (Wi-Fi gone since the lookup) still closes the socket
-            if (network != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) network.bindSocket(raw)
+            network?.bindProbe(raw)
             raw.connect(java.net.InetSocketAddress(host, port), 400)
             (f.createSocket(raw, host, port, true) as javax.net.ssl.SSLSocket).use { s ->
                 s.soTimeout = 2000
@@ -319,7 +318,7 @@ class AgentLink(private val context: Context) {
         .take(6).joinToString("") { "%02x".format(it) }
     private val deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".filter { it in ' '..'~' }.trim().take(40)
     private val webViewInfo = runCatching {
-        WebViewCompat.getCurrentWebViewPackage(context)?.let { p ->
+        webViewPackage(context)?.let { p ->
             "${p.packageName}/${p.versionName ?: ""}".filter { it in ' '..'~' }.trim().take(80)
         } ?: ""
     }.getOrDefault("")
@@ -696,14 +695,38 @@ class AgentLink(private val context: Context) {
      * The Android network that runs on [link]'s interface and holds its address (for a Wi-Fi link, the Wi-Fi network).
      * Needs ACCESS_NETWORK_STATE; null when none matches or Android refuses the lookup.
      */
-    @Suppress("DEPRECATION") // allNetworks: still the only way to list every network on API 21-30
-    private fun networkOwning(link: LanLink): android.net.Network? = try {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-        WakePacket.networkOwning(link, cm.allNetworks.map { n ->
-            val properties = cm.getLinkProperties(n)
-            NetCandidate(n, properties?.interfaceName, properties?.linkAddresses?.map { it.address } ?: emptyList())
-        })
-    } catch (_: Exception) { null }
+    private fun networkOwning(link: LanLink): LanNetwork? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) Api21Network.find(context, link) else null
+
+    private interface LanNetwork {
+        fun bindProbe(socket: java.net.Socket)
+        fun bindWake(socket: java.net.DatagramSocket)
+    }
+
+    // Keep Network out of AgentLink's signatures and generated probe lambdas on Dalvik.
+    @androidx.annotation.RequiresApi(21)
+    private class Api21Network(private val network: android.net.Network) : LanNetwork {
+        override fun bindProbe(socket: java.net.Socket) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) network.bindSocket(socket)
+        }
+
+        override fun bindWake(socket: java.net.DatagramSocket) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) network.bindSocket(socket)
+        }
+
+        companion object {
+            @Suppress("DEPRECATION") // allNetworks is available on API 21
+            fun find(context: Context, link: LanLink): LanNetwork? = try {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+                WakePacket.networkOwning(link, cm.allNetworks.map { network ->
+                    val properties = cm.getLinkProperties(network)
+                    NetCandidate(network, properties?.interfaceName, properties?.linkAddresses?.map { it.address } ?: emptyList())
+                })?.let(::Api21Network)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
 
     /**
      * Where a packet for [pc] may leave from: a link on a network the computer is on (its subnet holds one of the
@@ -711,7 +734,7 @@ class AgentLink(private val context: Context) {
      * whose Android network can be named, because the socket is bound to that network and nothing is sent without
      * it. Below API 22 a DatagramSocket cannot be bound to a network, so there is no link there at all.
      */
-    private fun wakeTargets(pc: Pc): List<Pair<LanLink, android.net.Network>> {
+    private fun wakeTargets(pc: Pc): List<Pair<LanLink, LanNetwork>> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return emptyList()
         return WakePacket.linksOnOwnNetwork(verifiedAddresses(pc), lanLinks()).mapNotNull { link -> networkOwning(link)?.let { link to it } }
     }
@@ -737,7 +760,7 @@ class AgentLink(private val context: Context) {
                     val network = networks.getValue(link)
                     java.net.DatagramSocket().use {
                         // inside use: a bind that fails (Wi-Fi gone since the lookup) must still close the socket
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) network.bindSocket(it)
+                        network.bindWake(it)
                         it.broadcast = true
                         it.send(java.net.DatagramPacket(packet, packet.size, target, WakePacket.PORT))
                     }
@@ -958,7 +981,9 @@ class AgentLink(private val context: Context) {
             }
             override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
         }
-        return SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), SecureRandom()) }.socketFactory
+        val pinned = SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), SecureRandom()) }.socketFactory
+        // Android 4.4 leaves TLS 1.2 switched off; the agent accepts nothing older
+        return if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT_WATCH) Tls12SocketFactory(pinned) else pinned
     }
 
     companion object {

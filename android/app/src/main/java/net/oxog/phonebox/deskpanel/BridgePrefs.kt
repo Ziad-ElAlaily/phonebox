@@ -45,7 +45,7 @@ object BridgePrefs {
 
     fun setPhoneMediaEnabled(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("phoneMedia", on).apply()
-        PhoneMediaMonitor.sync(context)
+        if (PhoneBridge.available()) PhoneMediaMonitor.sync(context)
     }
 
     /** Whether the phone has asked for Contacts already: it asks once, and the owner can still allow it in Android's settings. */

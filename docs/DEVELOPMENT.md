@@ -76,7 +76,7 @@ To build only the Android app with API compatibility lint:
 
 ```powershell
 cd android
-.\gradlew.bat lintDebug assembleDebug
+.\gradlew.bat lintModernDebug assembleModernDebug
 ```
 
 Run the Windows agent from the repository root:
@@ -91,7 +91,7 @@ a `.tar.gz` holding one executable on Linux. Pass a target (`osx-arm64`, `osx-x6
 The Windows `.exe` is built with `build.ps1` on Windows.
 
 On Linux or macOS, run the agent with `dotnet run --project agent/PhoneBox.Agent -f net10.0` and build the APK
-with `cd android && ./gradlew assembleDebug`. On Windows, the explicit `-f` selects one of the project's two
+with `cd android && ./gradlew assembleModernDebug`. On Windows, the explicit `-f` selects one of the project's two
 target frameworks. Set `ANDROID_HOME` or `android/local.properties` (`sdk.dir`) to the Android SDK location.
 
 ### Demo data and media

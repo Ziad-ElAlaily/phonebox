@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The legacy edition (Android 4.4, API 19): the panel only. The phone bridge (clipboard, notifications and the phone's
+     music for the Mac) needs media sessions, Quick Settings tiles and foreground-service types that API 19 does not
+     have, and the USB link needs "adb reverse", which Android 4.4 does not have; their components and permissions are
+     taken out of the merged manifest here. Lint reads this file as it is written, removed elements included, so they keep
+     what the main manifest says for lint: tools:targetApi on the tiles (a tile class needs API 24) and the clipboard
+     service's foregroundServiceType (its code calls startForeground()). See docs/legacy/audit/android.md. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" tools:node="remove" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
+
+    <application android:label="@string/legacy_app_name" tools:replace="android:label">
+        <provider android:name=".UsbKeyProvider" tools:node="remove" />
+        <activity android:name=".BridgeActivity" tools:node="remove" />
+        <activity-alias android:name=".BridgeTilePreferences" tools:node="remove" />
+        <activity android:name=".SendToMacActivity" tools:node="remove" />
+        <activity android:name=".ReadClipboardActivity" tools:node="remove" />
+        <service android:name=".SendClipboardTile" tools:node="remove" tools:targetApi="n" />
+        <service android:name=".ClipboardService" tools:node="remove" android:foregroundServiceType="specialUse" />
+        <service android:name=".PhoneNotificationListener" tools:node="remove" />
+        <receiver android:name=".BridgeBootReceiver" tools:node="remove" />
+        <service android:name=".PanelTile" tools:node="remove" tools:targetApi="n" />
+    </application>
+</manifest>

@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
+import androidx.annotation.RequiresApi
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
@@ -26,7 +27,10 @@ import java.util.concurrent.Executors
  * It is cheap by design, because the session callbacks run on the main thread (a player may update its state every second):
  * nothing is done while the panel is not on screen ([onChange] is null then), what the callbacks hand over is kept (no IPC
  * to read a session again), and the cover picture is scaled and compressed on a background thread, once per song.
+ *
+ * Media sessions start at Android 5.0: callers check [PhoneBridge.available] first.
  */
+@RequiresApi(Build.VERSION_CODES.LOLLIPOP)
 object PhoneMediaMonitor {
     private val main = Handler(Looper.getMainLooper())
     private val encoder = Executors.newSingleThreadExecutor()
