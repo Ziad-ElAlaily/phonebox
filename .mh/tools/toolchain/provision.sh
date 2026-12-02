@@ -93,9 +93,12 @@ sdkmanager_install() (
   set +o pipefail
   export SDKMANAGER_OPTS="${SDKMANAGER_OPTS:-} -Dsun.net.client.defaultConnectTimeout=30000 -Dsun.net.client.defaultReadTimeout=$((SDK_READ_TIMEOUT_S * 1000))"
   local log_file="$TOOLCHAIN/downloads/sdkmanager.log" attempt pid
+  : > "$log_file"
   for attempt in $(seq 1 "$SDK_ATTEMPTS"); do
+    # Appended, so a failed attempt's error survives the retry.
+    echo "== attempt $attempt/$SDK_ATTEMPTS: $*" >> "$log_file"
     # 'yes' accepts the licence prompts; sdkmanager closes the pipe when done.
-    yes | sdkmanager --sdk_root="$ANDROID_HOME" "$@" > "$log_file" 2>&1 &
+    yes | sdkmanager --sdk_root="$ANDROID_HOME" "$@" >> "$log_file" 2>&1 &
     pid=$!
     kill_when_stalled "$pid" &
     wait "$pid" && return 0
