@@ -8,14 +8,15 @@ import terser from '@rollup/plugin-terser';
 import presetEnv from '@babel/preset-env';
 import postcss from 'postcss';
 import { bridgeTransform } from './lib/bridge-transform.js';
+import { localePacks, readLanguageCodes } from './lib/locale-packs.js';
 import { regExpCheck } from './lib/regexp-check.js';
 import { legacyRegExpPlugin } from './lib/regexp-transform.js';
 import { renderTransform } from './src/render/transform.js';
 import autoprefixer from 'autoprefixer';
 import customProperties from 'postcss-custom-properties';
 import {
-  BROWSER_TARGET, CLASSIC_SCRIPTS, LEGACY_SRC_DIR, MODULE_ENTRY,
-  OUTPUT_DIR, OUT_SCRIPT, OUT_STYLE, SOURCE_DIR, STYLESHEETS, TOOL_DIR,
+  BROWSER_TARGET, CLASSIC_SCRIPTS, FALLBACK_LANGUAGE, LANGUAGE_LIST_SCRIPT, LEGACY_SRC_DIR, LOCALE_PACK_FILE,
+  LOCALE_PACK_GLOBAL, LOCALE_SCRIPTS, MODULE_ENTRY, OUTPUT_DIR, OUT_SCRIPT, OUT_STYLE, SOURCE_DIR, STYLESHEETS, TOOL_DIR, localePackFile,
 } from './lib/config.js';
 
 const require = createRequire(import.meta.url);
@@ -32,6 +33,8 @@ const entries = [
   path.join(SOURCE_DIR, MODULE_ENTRY),
 ];
 
+const languageCodes = await readLanguageCodes(path.join(SOURCE_DIR, LANGUAGE_LIST_SCRIPT));
+
 const bundle = await rollup({
   input: entryId,
   plugins: [
@@ -47,6 +50,13 @@ const bundle = await rollup({
         return null;
       },
     },
+    localePacks({
+      files: LOCALE_SCRIPTS.map(name => path.join(SOURCE_DIR, name)),
+      codes: languageCodes,
+      fallback: FALLBACK_LANGUAGE,
+      globalName: LOCALE_PACK_GLOBAL,
+      fileName: localePackFile,
+    }),
     renderTransform(),
     bridgeTransform(),
     babel({
@@ -71,7 +81,7 @@ const bundle = await rollup({
   },
 });
 
-const { output: [script] } = await bundle.generate({
+const { output: [script, ...localePackAssets] } = await bundle.generate({
   format: 'iife',
   generatedCode: 'es5',
   inlineDynamicImports: true,
@@ -96,6 +106,9 @@ const staticCss = await postcss([
   autoprefixer({ overrideBrowserslist: [BROWSER_TARGET] }),
 ]).process(css, { from: undefined });
 
+const localeLoader = await readFile(path.join(LEGACY_SRC_DIR, 'locale-loader.js'), 'utf8')
+  + 'loadLocalePack(' + JSON.stringify(languageCodes) + ', ' + JSON.stringify(FALLBACK_LANGUAGE)
+  + ', ' + JSON.stringify(LOCALE_PACK_FILE) + ');\n';
 let html = await readFile(path.join(SOURCE_DIR, 'index.html'), 'utf8');
 // The first inline script warns about modern syntax. Keep the independent boot error handler.
 html = html.replace(/<script>[\s\S]*?<\/script>/, '')
@@ -104,7 +117,7 @@ html = html.replace(/<script>[\s\S]*?<\/script>/, '')
   .replace(/<title>[^<]*<\/title>/, '<title>PhoneBox Legacy</title>')
   .replace(/<link rel="stylesheet"[^>]*>/g, '')
   .replace('</head>', '<link rel="stylesheet" href="' + OUT_STYLE + '">\n</head>')
-  .replace('</body>', '<script src="' + OUT_SCRIPT + '"></script>\n</body>');
+  .replace('</body>', '<script>\n' + localeLoader + '</script>\n<script src="' + OUT_SCRIPT + '"></script>\n</body>');
 
 await rm(OUTPUT_DIR, { recursive: true, force: true });
 await mkdir(OUTPUT_DIR, { recursive: true });
@@ -116,5 +129,6 @@ await Promise.all([
   writeFile(path.join(OUTPUT_DIR, OUT_SCRIPT), script.code),
   writeFile(path.join(OUTPUT_DIR, OUT_STYLE), staticCss.css),
   writeFile(path.join(OUTPUT_DIR, 'index.html'), html),
+  ...localePackAssets.map(asset => writeFile(path.join(OUTPUT_DIR, asset.fileName), asset.source)),
 ]);
 console.log('Built ' + path.relative(TOOL_DIR, OUTPUT_DIR));

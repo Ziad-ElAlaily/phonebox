@@ -51,3 +51,15 @@ export const MODULE_ENTRY = 'main.js';
 
 /** The modern stylesheets, in index.html order; the legacy renderer's sheet is appended after them. */
 export const STYLESHEETS = ['style.css', 'controls.css', 'appearance.css'];
+
+/** The classic scripts that hold translations, keyed by language code; their non-English text moves to packs. */
+export const LOCALE_SCRIPTS = CLASSIC_SCRIPTS.filter(name => name === 'i18n.js' || name.startsWith('locale-'));
+/** The script whose `LANGUAGES` list names every language code the panel knows. */
+export const LANGUAGE_LIST_SCRIPT = 'i18n.js';
+/** The language that stays in the bundle and stands in for any pack that is missing or fails to load. */
+export const FALLBACK_LANGUAGE = 'en';
+/** The global each language pack fills in before the bundle runs. */
+export const LOCALE_PACK_GLOBAL = 'PhoneBoxLegacyLocale';
+/** A language pack's file name, next to index.html; `{code}` stands for the language code. */
+export const LOCALE_PACK_FILE = 'locale.{code}.js';
+export const localePackFile = code => LOCALE_PACK_FILE.replace('{code}', code);
