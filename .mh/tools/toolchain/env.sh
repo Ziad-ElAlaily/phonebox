@@ -12,6 +12,9 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export ANDROID_USER_HOME="$TOOLCHAIN/android-user"
 export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
 export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+# adb reads its RSA key from $HOME/.android, which changes per agent session; a key kept in the
+# toolchain means a device authorized once ("Always allow") stays authorized across sessions.
+export ADB_VENDOR_KEYS="$ANDROID_USER_HOME/adbkey"
 # Shared by every checkout and worktree, so Gradle and its plugins download only once;
 # Gradle locks the folder itself, which makes concurrent builds safe.
 export GRADLE_USER_HOME="${TOOLCHAIN_GRADLE_USER_HOME:-$TOOLCHAIN/gradle-home}"
@@ -29,6 +32,9 @@ esac
 export PATH
 
 mkdir -p "$ANDROID_AVD_HOME" "$GRADLE_USER_HOME" "$DOTNET_CLI_HOME"
+if [ ! -f "$ADB_VENDOR_KEYS" ] && command -v adb >/dev/null 2>&1; then
+  adb keygen "$ADB_VENDOR_KEYS" >/dev/null 2>&1
+fi
 
 toolchain_checkout="$(git rev-parse --show-toplevel 2>/dev/null)"
 if [ -n "$toolchain_checkout" ] && [ -d "$toolchain_checkout/android" ] \
