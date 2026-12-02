@@ -3,6 +3,7 @@ package net.oxog.phonebox.deskpanel
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 
 /** The colours of the Phone bridge screens, which are drawn in code: chosen for the system's light or dark mode. */
 class BridgeTheme(context: Context) {
@@ -30,6 +31,7 @@ class BridgeTheme(context: Context) {
      */
     @Suppress("DEPRECATION")
     fun keepClearOfSystemBars(view: android.view.View) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT_WATCH) return // no window insets yet, and apps are not drawn under the bars
         val left = view.paddingLeft; val top = view.paddingTop; val right = view.paddingRight; val bottom = view.paddingBottom
         view.setOnApplyWindowInsetsListener { v, insets ->
             v.setPadding(left + insets.systemWindowInsetLeft, top + insets.systemWindowInsetTop, right + insets.systemWindowInsetRight, bottom + insets.systemWindowInsetBottom)
@@ -44,9 +46,18 @@ class BridgeTheme(context: Context) {
         if (strokeColor != null) setStroke(dp(1), strokeColor)
     }
 
-    /** A button's shape with the platform's touch ripple on it: a plain shape as background gives no feedback when pressed or focused. */
-    fun pressable(shape: android.graphics.drawable.Drawable) =
-        android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(if (dark) 0x33FFFFFF else 0x22000000), shape, null)
+    /**
+     * A button's shape with the platform's touch ripple on it: a plain shape as background gives no feedback when pressed or focused.
+     * Ripples start at Android 5.0; before that the shape is returned as it is.
+     */
+    fun pressable(shape: android.graphics.drawable.Drawable): android.graphics.drawable.Drawable =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) shape
+        else android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(if (dark) 0x33FFFFFF else 0x22000000), shape, null)
+
+    /** Makes [button] flat: Material's raised shadow is drawn by a state-list animator, which Android 5.0 introduced. */
+    fun flatten(button: android.view.View) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) button.stateListAnimator = null
+    }
 
     fun dot(color: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
 }
