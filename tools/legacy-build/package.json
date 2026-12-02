@@ -15,6 +15,7 @@
     "@babel/preset-env": "7.27.2",
     "@rollup/plugin-babel": "6.0.4",
     "@rollup/plugin-commonjs": "28.0.6",
+    "@rollup/plugin-terser": "0.4.4",
     "acorn": "8.15.0",
     "autoprefixer": "10.4.21",
     "core-js": "3.43.0",
