@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { parse } from 'acorn';
 import postcss from 'postcss';
 import { OUTPUT_DIR, OUT_SCRIPT, OUT_STYLE } from '../lib/config.js';
+import { findUnsupportedRegExps } from '../lib/regexp-check.js';
 
 const script = await readFile(path.join(OUTPUT_DIR, OUT_SCRIPT), 'utf8');
 const html = await readFile(path.join(OUTPUT_DIR, 'index.html'), 'utf8');
@@ -17,6 +18,10 @@ test('panel bundle and independent boot handler parse as ES5 classic scripts', (
   assert.doesNotMatch(html, /<script[^>]+type=["']module|rel=["']modulepreload/i);
   parse(script, { ecmaVersion: 5 });
   for (const [, , inlineScript] of scripts) parse(inlineScript, { ecmaVersion: 5 });
+});
+
+test('bundle builds no regular expression with flags or syntax Chromium 30 lacks', () => {
+  assert.deepEqual(findUnsupportedRegExps(script), []);
 });
 
 test('generated HTML identifies Legacy and blocks frames and objects before scripts load', () => {
