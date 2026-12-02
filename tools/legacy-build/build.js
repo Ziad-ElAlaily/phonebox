@@ -7,6 +7,8 @@ import commonjs from '@rollup/plugin-commonjs';
 import presetEnv from '@babel/preset-env';
 import postcss from 'postcss';
 import { bridgeTransform } from './lib/bridge-transform.js';
+import { regExpCheck } from './lib/regexp-check.js';
+import { legacyRegExpPlugin } from './lib/regexp-transform.js';
 import { renderTransform } from './src/render/transform.js';
 import autoprefixer from 'autoprefixer';
 import customProperties from 'postcss-custom-properties';
@@ -51,6 +53,7 @@ const bundle = await rollup({
       babelrc: false,
       configFile: false,
       exclude: /node_modules/,
+      plugins: [legacyRegExpPlugin],
       presets: [[presetEnv, {
         targets: BROWSER_TARGET,
         modules: false,
@@ -58,6 +61,7 @@ const bundle = await rollup({
         corejs: require('core-js/package.json').version,
       }]],
     }),
+    regExpCheck(),
     commonjs(),
   ],
   onwarn(warning, warn) {
