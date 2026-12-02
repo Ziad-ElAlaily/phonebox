@@ -26,7 +26,7 @@ class PhoneNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         connected = true
         bound = this
-        PhoneMediaMonitor.sync(applicationContext) // the phone's own music for the Now playing widget, when its switch is on
+        if (PhoneBridge.available()) PhoneMediaMonitor.sync(applicationContext) // the phone's own music for the Now playing widget, when its switch is on
         seedRunningCalls() // only with the notification switch on: the phone's music alone must not read any notification (PRIVACY.md)
     }
 
@@ -39,19 +39,19 @@ class PhoneNotificationListener : NotificationListenerService() {
         if (!BridgePrefs.notificationsEnabled(this)) return
         try {
             val running = activeNotifications?.filter { isLifetimeCall(it.packageName, it.notification) }
-                ?.map { it.key ?: "${it.packageName}|${it.id}|${it.tag}" }.orEmpty()
+                ?.map { keyOf(it) }.orEmpty()
             onCalls { callLifetimes.seed(running, System.currentTimeMillis()) }
         } catch (_: Exception) {}
     }
 
     private fun isLifetimeCall(pkg: String, n: Notification?): Boolean =
-        n != null && pkg in NotificationFilter.IN_CALL_UIS && n.category == "call" &&
+        n != null && pkg in NotificationFilter.IN_CALL_UIS && categoryOf(n) == "call" &&
             n.extras?.getString(Notification.EXTRA_TEMPLATE) == "android.app.Notification\$CallStyle"
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (!BridgePrefs.notificationsEnabled(this)) return // nothing is read of a notification for the phone's music alone
         if (sbn.packageName !in NotificationFilter.IN_CALL_UIS) return
-        val key = sbn.key ?: "${sbn.packageName}|${sbn.id}|${sbn.tag}"
+        val key = keyOf(sbn)
         // the call ended: the next one is a new call. On the calls thread, after the updates still waiting there: one handled after
         // this would begin a call that never ends, and the next call under the same key would be taken for a repeat and not sent
         onCalls { callLifetimes.ended(key); contacts.forget() }
@@ -72,7 +72,7 @@ class PhoneNotificationListener : NotificationListenerService() {
     override fun onDestroy() {
         connected = false
         if (bound === this) bound = null
-        PhoneMediaMonitor.stop()
+        if (PhoneBridge.available()) PhoneMediaMonitor.stop()
         clearCallState()
         super.onDestroy()
     }
@@ -80,7 +80,7 @@ class PhoneNotificationListener : NotificationListenerService() {
     override fun onListenerDisconnected() {
         connected = false
         if (bound === this) bound = null
-        PhoneMediaMonitor.stop()
+        if (PhoneBridge.available()) PhoneMediaMonitor.stop()
         clearCallState()
         // Android may drop the listener; ask to be bound again while a switch that needs it is on
         if (Build.VERSION.SDK_INT >= 24 && (BridgePrefs.notificationsEnabled(this) || BridgePrefs.phoneMediaEnabled(this)))
@@ -170,20 +170,28 @@ class PhoneNotificationListener : NotificationListenerService() {
         // brings its own full-screen screen with two or more buttons (answer, decline)
         val callStyleIncoming = extras.getInt("android.callType", 0) == 1
         val answerAction = n.fullScreenIntent != null && (n.actions?.size ?: 0) >= 2
-        val baseKey = sbn.key ?: "${sbn.packageName}|${sbn.id}|${sbn.tag}"
+        val baseKey = keyOf(sbn)
+        val category = categoryOf(n)
         // dialers post every call under one id and tag, so a call's key includes when it started: without that, only the first
         // call after the process started would ever be sent, here and on the agent (which de-duplicates by key and text)
         val callStyle = extras.getString(Notification.EXTRA_TEMPLATE) == "android.app.Notification\$CallStyle"
-        val lifetimeCall = callStyle && n.category == "call" && sbn.packageName in NotificationFilter.IN_CALL_UIS
-        val key = if (!lifetimeCall && (n.category == "call" || n.category == "missed_call")) "$baseKey|${n.`when`}" else baseKey
+        val lifetimeCall = callStyle && category == "call" && sbn.packageName in NotificationFilter.IN_CALL_UIS
+        val key = if (!lifetimeCall && (category == "call" || category == "missed_call")) "$baseKey|${n.`when`}" else baseKey
         return NotificationInfo(
             pkg = sbn.packageName, key = key,
             ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0,
             groupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
-            category = n.category, callStyleIncoming = callStyleIncoming, hasAnswerAction = answerAction,
+            category = category, callStyleIncoming = callStyleIncoming, hasAnswerAction = answerAction,
             title = title, text = text, time = sbn.postTime, callStyle = callStyle,
         )
     }
+
+    /** Android's key for [sbn]; Android 4.4 has none, so one is made from what it does have. */
+    private fun keyOf(sbn: StatusBarNotification): String =
+        (if (Build.VERSION.SDK_INT >= 20) sbn.key else null) ?: "${sbn.packageName}|${sbn.id}|${sbn.tag}"
+
+    /** The notification's category ("call", "missed_call"...); Android 4.4 has no categories. */
+    private fun categoryOf(n: Notification): String? = if (Build.VERSION.SDK_INT >= 21) n.category else null
 
     private fun label(pkg: String): String = try {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
