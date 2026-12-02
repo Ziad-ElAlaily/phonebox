@@ -113,6 +113,7 @@ let html = await readFile(path.join(SOURCE_DIR, 'index.html'), 'utf8');
 // The first inline script warns about modern syntax. Keep the independent boot error handler.
 html = html.replace(/<script>[\s\S]*?<\/script>/, '')
   .replace(/<script\b[^>]*\bsrc="[^"]+"[^>]*><\/script>/g, '')
+  .replace(', viewport-fit=cover', '')
   .replace('<head>', '<head>\n<meta http-equiv="Content-Security-Policy" content="frame-src \'none\'; object-src \'none\'">')
   .replace(/<title>[^<]*<\/title>/, '<title>PhoneBox Legacy</title>')
   .replace(/<link rel="stylesheet"[^>]*>/g, '')

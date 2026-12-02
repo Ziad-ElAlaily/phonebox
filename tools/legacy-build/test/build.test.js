@@ -41,6 +41,7 @@ test('generated HTML identifies Legacy and blocks frames and objects before scri
   const policy = html.indexOf(`<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'">`);
   assert.ok(policy >= 0 && policy < html.indexOf('<script'));
   assert.match(html, /<title>PhoneBox Legacy<\/title>/);
+  assert.doesNotMatch(html, /<meta name="viewport"[^>]*viewport-fit/);
 });
 
 test('emitted stylesheet has static declarations and no unresolved custom properties', async () => {
