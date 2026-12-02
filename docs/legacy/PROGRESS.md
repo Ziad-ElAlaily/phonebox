@@ -12,7 +12,7 @@ Baseline: `12dcea7e6e15160fcad708587c20f32b68eda42e` on `feature/android-kitkat-
 | Modern artifact consumers | IMPLEMENTED | Seven Unix installer regression tests passed. Modern Android builds and Windows installer regressions remain pending. |
 | Debug APK, emulator runtime and Lenovo runtime | DEVICE_VERIFIED | `assembleLegacyDebug`, `lintLegacyDebug` (NewApi fatal) and `testLegacyDebugUnitTest` pass. On the API 19 emulator and the Lenovo B6000-F (Android 4.4.2, Chromium 30 WebView): boots with no JS errors; pairs over Wi-Fi with pinned legacy TLS; rejects a wrong claim code; shows live CPU and RAM; shows "PC not connected" during a 2-minute agent outage and reconnects without re-pairing; unsupported widgets render as placeholders. A release-signed APK has not been produced. |
 | Desktop regression suite | BLOCKED | .NET SDK unavailable. DNS blocked both official SDK download hosts. |
-| Performance and sustained runtime | PARTIAL | Lenovo PSS was about 70 MB at pairing; see the 10-minute sample in the device notes. No modern-vs-legacy comparison yet. |
+| Performance and sustained runtime | PARTIAL | Lenovo total PSS held steady over a 10-minute soak: 63.9 MB at reconnect, 69.9 MB at 5 min, 66.6 MB at 10 min, with live telemetry throughout. No modern-vs-legacy comparison yet. |
 | Legacy USB data transport | UNSUPPORTED | API 19 lacks `adb reverse`. |
 | Privileged dashboard controls | DEFERRED | Legacy bridge allows the monitoring routes only. Desktop action authorization requires runtime validation. |
 
