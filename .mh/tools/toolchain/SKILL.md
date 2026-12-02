@@ -38,9 +38,12 @@ Versions can be overridden with environment variables: `JDK_FEATURE`, `CMDLINE_T
 
 sdkmanager sets no socket timeouts, so on a flaky link one silent connection used to hang it
 forever at "Fetch remote repository… Still waiting for package manifests". `provision.sh` now
-gives it JVM connect/read timeouts and runs each sdkmanager call as a capped, retried attempt:
-`SDK_READ_TIMEOUT_S` (60), `SDK_ATTEMPT_TIMEOUT_S` (1800) and `SDK_ATTEMPTS` (4). Its output
-is in `.toolchain/downloads/sdkmanager.log`. When calling sdkmanager by hand on such a link,
+gives it JVM connect/read timeouts and a watchdog that kills an attempt which has read nothing
+for a while, then retries: `SDK_READ_TIMEOUT_S` (60), `SDK_STALL_S` (300) and `SDK_ATTEMPTS`
+(4). There is no total-time cap, because on a slow link one package can take longer than any
+fixed cap and sdkmanager restarts a killed download from zero. Its output is in
+`.toolchain/downloads/sdkmanager.log`. On a slow link, install only what the build needs, e.g.
+`ANDROID_BUILD_TOOLS=34.0.0` (AGP 8.7's default). When calling sdkmanager by hand on such a link,
 set `SDKMANAGER_OPTS="-Dsun.net.client.defaultConnectTimeout=30000 -Dsun.net.client.defaultReadTimeout=60000"`.
 
 ## 2. Use it, from the project or any worktree

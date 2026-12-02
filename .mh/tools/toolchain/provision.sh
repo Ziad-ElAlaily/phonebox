@@ -11,7 +11,7 @@
 #   ANDROID_BUILD_TOOLS ("35.0.0 34.0.0 19.1.0")
 #   AVD_API (19) AVD_ABI (x86) AVD_NAME (kitkat) AVD_WIDTH (1280) AVD_HEIGHT (800) AVD_RAM_MB (1024)
 #   DOTNET_CHANNEL (read from agent/**/*.csproj TargetFramework, else 10.0)
-#   SDK_READ_TIMEOUT_S (60) SDK_ATTEMPT_TIMEOUT_S (1800) SDK_ATTEMPTS (4)   sdkmanager stall guards
+#   SDK_READ_TIMEOUT_S (60) SDK_STALL_S (300) SDK_ATTEMPTS (4)   sdkmanager stall guards
 set -euo pipefail
 
 TOOL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -41,7 +41,7 @@ AVD_WIDTH="${AVD_WIDTH:-1280}"
 AVD_HEIGHT="${AVD_HEIGHT:-800}"
 AVD_RAM_MB="${AVD_RAM_MB:-1024}"
 SDK_READ_TIMEOUT_S="${SDK_READ_TIMEOUT_S:-60}"
-SDK_ATTEMPT_TIMEOUT_S="${SDK_ATTEMPT_TIMEOUT_S:-1800}"
+SDK_STALL_S="${SDK_STALL_S:-300}"
 SDK_ATTEMPTS="${SDK_ATTEMPTS:-4}"
 
 log() { printf '\n== %s\n' "$*"; }
@@ -85,22 +85,39 @@ install_cmdline_tools() {
 }
 
 # Runs sdkmanager with licences accepted. sdkmanager sets no socket timeouts, so on a flaky
-# link a stalled connection hangs it forever ("Still waiting for package manifests"). The JVM
-# timeouts make a stalled read fail, and each attempt is capped and retried, resuming what
-# was already downloaded.
+# link a silent connection hangs it forever ("Still waiting for package manifests"). The JVM
+# timeouts make a silent read fail, and a watchdog kills an attempt that has read nothing for
+# SDK_STALL_S, then retries. Attempts are not capped by total time: on a slow link a single
+# package can take longer than any fixed cap, and sdkmanager restarts a killed download.
 sdkmanager_install() (
   set +o pipefail
   export SDKMANAGER_OPTS="${SDKMANAGER_OPTS:-} -Dsun.net.client.defaultConnectTimeout=30000 -Dsun.net.client.defaultReadTimeout=$((SDK_READ_TIMEOUT_S * 1000))"
-  local log_file="$TOOLCHAIN/downloads/sdkmanager.log" attempt
+  local log_file="$TOOLCHAIN/downloads/sdkmanager.log" attempt pid
   for attempt in $(seq 1 "$SDK_ATTEMPTS"); do
     # 'yes' accepts the licence prompts; sdkmanager closes the pipe when done.
-    yes | timeout --kill-after=30 "$SDK_ATTEMPT_TIMEOUT_S" \
-      sdkmanager --sdk_root="$ANDROID_HOME" "$@" > "$log_file" 2>&1 && return 0
-    echo "sdkmanager attempt $attempt/$SDK_ATTEMPTS failed or timed out: $*" >&2
+    yes | sdkmanager --sdk_root="$ANDROID_HOME" "$@" > "$log_file" 2>&1 &
+    pid=$!
+    kill_when_stalled "$pid" &
+    wait "$pid" && return 0
+    echo "sdkmanager attempt $attempt/$SDK_ATTEMPTS failed or stalled: $*" >&2
   done
   tail -30 "$log_file" >&2
   return 1
 )
+
+# Kills PID once it has read no bytes (network or disk) for SDK_STALL_S seconds.
+kill_when_stalled() {
+  local pid="$1" last=-1 now idle=0 step=15
+  while kill -0 "$pid" 2>/dev/null; do
+    now="$(awk '/^rchar/ {print $2}' "/proc/$pid/io" 2>/dev/null || echo -1)"
+    if [ "$now" = "$last" ]; then idle=$((idle + step)); else idle=0 last="$now"; fi
+    if [ "$idle" -ge "$SDK_STALL_S" ]; then
+      echo "sdkmanager read nothing for ${SDK_STALL_S}s; killing it" >&2
+      kill "$pid"; return
+    fi
+    sleep "$step"
+  done
+}
 
 install_android_packages() {
   log "Android SDK packages"
