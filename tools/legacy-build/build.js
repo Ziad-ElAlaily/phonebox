@@ -4,6 +4,7 @@ import path from 'node:path';
 import { rollup } from 'rollup';
 import { babel } from '@rollup/plugin-babel';
 import commonjs from '@rollup/plugin-commonjs';
+import terser from '@rollup/plugin-terser';
 import presetEnv from '@babel/preset-env';
 import postcss from 'postcss';
 import { bridgeTransform } from './lib/bridge-transform.js';
@@ -74,6 +75,8 @@ const { output: [script] } = await bundle.generate({
   format: 'iife',
   generatedCode: 'es5',
   inlineDynamicImports: true,
+  // Chromium 30 on the tablet parses the whole bundle before the panel can start, so every byte counts.
+  plugins: [terser({ ecma: 5, format: { comments: false } })],
 });
 await bundle.close();
 
